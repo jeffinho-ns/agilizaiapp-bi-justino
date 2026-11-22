@@ -359,6 +359,10 @@ tbody tr:hover{background:#ffffff08}
 .orgRow{display:flex;flex-direction:column;gap:5px}
 .orgBox{padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px}
 .orgBox.lead{border-color:#6b5320}
+.orgNest{margin:6px 0 0 8px;padding-left:10px;border-left:2px solid var(--line)}
+.orgLevel{margin:0 0 14px;padding-top:12px;border-top:2px solid var(--line);position:relative}
+.orgGer{display:flex;flex-wrap:wrap;gap:8px}
+.orgGer .orgBox{min-width:180px}
 </style>
 <div id="toastBox"></div>
 <!-- 23/10: popup da escala fica FORA das abas (dentro de uma aba escondida ele nunca aparecia) -->
@@ -1577,7 +1581,7 @@ tbody tr:hover{background:#ffffff08}
 
 <details class="full cardCollapse" data-card-id="rh-organograma"><summary class="cardCollapseHead"><span class="chev">▸</span> Organograma<span class="chHint">clique para abrir</span></summary>
 <div class="card full">
-<div class="note">Montado sozinho a partir do cadastro de Colaboradores (só ativos e em férias; sem valores). Em cada setor: gerente → chefe / maître → subchefe / chefe de fila → equipe por nível. Para mudar, edite o colaborador (cargo, função e nível).</div>
+<div class="note">Montado sozinho a partir do cadastro de Colaboradores (só ativos e em férias; sem valores). Cada pessoa fica ligada ao cargo acima dela no setor: gerência → chefe / maître → subchefe / chefe de fila → equipe por nível. Cadastrou ou editou no RH, entra aqui sozinho. Para mudar, edite o colaborador (cargo, função e nível).</div>
 <div id="orgChart" class="orgChart"><div class="mini">Carregando…</div></div>
 </div></details>
 
@@ -7338,11 +7342,18 @@ function employeesOrdenadosPorSetor(){
   });
   return itens;
 }
-// 22/11, pedido do Renato: organograma visual do RH, gerado do cadastro (setor + função + nível). Sem campo novo, sem valores.
+// 22/11, pedido do Renato: organograma visual do RH, gerado do cadastro de Colaboradores (setor + função + nível).
+// Vínculo automático: ao salvar/apagar colaborador, loadEmployees() redesenha. Cada pessoa fica ligada ao cargo
+// acima dela no mesmo setor (chefia › subchefia › equipe por nível); o primeiro nível do setor responde à Gerência.
+// Sem campo novo, sem valores. Não há campo "responde para" individual: a hierarquia vem da função e do nível.
 const ORG_NIVEIS=[
-  {rank:0,t:'Gerência'},{rank:1,t:'Chefia'},{rank:2,t:'Subchefia'},
-  {rank:3,t:'Sênior'},{rank:4,t:'Pleno'},{rank:5,t:'Júnior'}
+  {rank:1,t:'Chefia'},{rank:2,t:'Subchefia'},
+  {rank:3,t:'Equipe • Sênior'},{rank:4,t:'Equipe • Pleno'},{rank:5,t:'Equipe • Júnior'}
 ];
+function orgBox(o,hoje,lead){
+  const ferias=(o.e._fonte!=='historico'&&feriasAtivas(o.e,hoje))?' <span class="badge y">férias</span>':'';
+  return '<div class="orgBox'+(lead?' lead':'')+'"><b>'+escapeHtml(o.e.nome||'—')+'</b>'+ferias+'<div class="mini">'+escapeHtml(employeeCargoLabel(o.e))+'</div></div>';
+}
 function renderOrganograma(){
   const el=$('orgChart');if(!el)return;
   const ativos=employeesOrdenadosPorSetor().filter(o=>o.e.ativo);
@@ -7350,21 +7361,19 @@ function renderOrganograma(){
   const hoje=todayStr();
   const porSetor={};
   ativos.forEach(o=>{(porSetor[o.setor]||(porSetor[o.setor]=[])).push(o)});
-  const cols=COLAB_SETOR_ORDEM.filter(s=>porSetor[s]).map(s=>{
+  const gerentes=porSetor.gerencia||[];
+  const gerHtml=gerentes.length?'<div class="orgLevel"><div class="orgTierT">Gerência • '+gerentes.length+'</div><div class="orgGer">'+gerentes.map(o=>orgBox(o,hoje,true)).join('')+'</div></div>':'';
+  const cols=COLAB_SETOR_ORDEM.filter(s=>s!=='gerencia'&&porSetor[s]).map(s=>{
     const lista=porSetor[s];
-    const tiers=ORG_NIVEIS.map(n=>{
-      const pessoas=lista.filter(o=>o.rank===n.rank);
-      if(!pessoas.length)return '';
-      const caixas=pessoas.map(o=>{
-        const ferias=(o.e._fonte!=='historico'&&feriasAtivas(o.e,hoje))?' <span class="badge y">férias</span>':'';
-        const funcao=o.e.funcaoCargo&&FUNCAO_CARGO_LABEL[o.e.funcaoCargo]?'<div class="mini">'+escapeHtml(FUNCAO_CARGO_LABEL[o.e.funcaoCargo])+'</div>':'';
-        return '<div class="orgBox'+(o.rank<=2?' lead':'')+'"><b>'+escapeHtml(o.e.nome||'—')+'</b>'+ferias+funcao+'</div>';
-      }).join('');
-      return '<div class="orgTier"><div class="orgTierT">'+n.t+' • '+pessoas.length+'</div><div class="orgRow">'+caixas+'</div></div>';
-    }).join('');
-    return '<div class="orgCol"><div class="orgHead">'+COLAB_SETOR_LABEL[s]+' <span class="mini">• '+lista.length+'</span></div>'+tiers+'</div>';
+    const niveis=ORG_NIVEIS.map(n=>({n,pessoas:lista.filter(o=>Math.max(1,o.rank)===n.rank)})).filter(x=>x.pessoas.length);
+    let corpo='';
+    for(let i=niveis.length-1;i>=0;i--){
+      const x=niveis[i];
+      corpo='<div class="orgTier"><div class="orgTierT">'+x.n.t+' • '+x.pessoas.length+'</div><div class="orgRow">'+x.pessoas.map(o=>orgBox(o,hoje,o.rank<=2)).join('')+'</div>'+(corpo?'<div class="orgNest">'+corpo+'</div>':'')+'</div>';
+    }
+    return '<div class="orgCol"><div class="orgHead">'+COLAB_SETOR_LABEL[s]+' <span class="mini">• '+lista.length+'</span></div>'+corpo+'</div>';
   }).join('');
-  el.innerHTML='<div class="orgTop"><b>Renato • Sócio administrador</b></div><div class="orgGrid">'+cols+'</div>';
+  el.innerHTML='<div class="orgTop"><b>Renato • Sócio administrador</b></div>'+gerHtml+'<div class="orgGrid">'+cols+'</div>';
 }
 function renderEmployeesTable(){
   try{renderOrganograma()}catch(err){console.warn('organograma',err)}
