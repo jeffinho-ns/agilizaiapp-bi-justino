@@ -349,6 +349,16 @@ tbody tr:hover{background:#ffffff08}
 .gateLogo{width:210px;max-width:65%;height:auto;margin:0 auto}
 .gateCard h1{font-size:28px;margin:0 0 6px}
 .gateCard .btn{padding:11px 13px;font-size:14px}
+/* Organograma do RH (22/11) */
+.orgTop{text-align:center;margin:4px auto 14px;padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);width:fit-content;max-width:100%}
+.orgGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;align-items:start}
+.orgCol{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px}
+.orgHead{font-weight:800;letter-spacing:.3px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.orgTier{margin-bottom:8px}
+.orgTierT{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.orgRow{display:flex;flex-direction:column;gap:5px}
+.orgBox{padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px}
+.orgBox.lead{border-color:#6b5320}
 </style>
 <div id="toastBox"></div>
 <!-- 23/10: popup da escala fica FORA das abas (dentro de uma aba escondida ele nunca aparecia) -->
@@ -1563,6 +1573,12 @@ tbody tr:hover{background:#ffffff08}
 <div class="note">Cadastro de folha — o cargo (quando for um dos 9 setores rastreados) e "Ativo" + "CLT" alimentam o Quadro mínimo por setor acima, sozinho. Cargos fora da lista (Manutenção, Marketing, etc.) usam "Outro".</div>
 <div class="tablewrap"><table><thead><tr><th>Colaborador</th><th>Cargo</th><th>Nível</th><th>Contratação</th><th>Valor Total</th><th>Status</th><th class="stickyCol">Ação</th></tr></thead><tbody id="employeesBody"><tr><td colspan="7" class="mini">Carregando…</td></tr></tbody></table></div>
 <div style="margin-top:8px"><button class="btn" type="button" onclick="openEmployeeForm(-1)">+ Adicionar colaborador</button></div>
+</div></details>
+
+<details class="full cardCollapse" data-card-id="rh-organograma"><summary class="cardCollapseHead"><span class="chev">▸</span> Organograma<span class="chHint">clique para abrir</span></summary>
+<div class="card full">
+<div class="note">Montado sozinho a partir do cadastro de Colaboradores (só ativos e em férias; sem valores). Em cada setor: gerente → chefe / maître → subchefe / chefe de fila → equipe por nível. Para mudar, edite o colaborador (cargo, função e nível).</div>
+<div id="orgChart" class="orgChart"><div class="mini">Carregando…</div></div>
 </div></details>
 
 <div class="card full hidden" id="employeeFormCard">
@@ -7322,7 +7338,36 @@ function employeesOrdenadosPorSetor(){
   });
   return itens;
 }
+// 22/11, pedido do Renato: organograma visual do RH, gerado do cadastro (setor + função + nível). Sem campo novo, sem valores.
+const ORG_NIVEIS=[
+  {rank:0,t:'Gerência'},{rank:1,t:'Chefia'},{rank:2,t:'Subchefia'},
+  {rank:3,t:'Sênior'},{rank:4,t:'Pleno'},{rank:5,t:'Júnior'}
+];
+function renderOrganograma(){
+  const el=$('orgChart');if(!el)return;
+  const ativos=employeesOrdenadosPorSetor().filter(o=>o.e.ativo);
+  if(!ativos.length){el.innerHTML='<div class="mini">Nenhum colaborador ativo cadastrado.</div>';return}
+  const hoje=todayStr();
+  const porSetor={};
+  ativos.forEach(o=>{(porSetor[o.setor]||(porSetor[o.setor]=[])).push(o)});
+  const cols=COLAB_SETOR_ORDEM.filter(s=>porSetor[s]).map(s=>{
+    const lista=porSetor[s];
+    const tiers=ORG_NIVEIS.map(n=>{
+      const pessoas=lista.filter(o=>o.rank===n.rank);
+      if(!pessoas.length)return '';
+      const caixas=pessoas.map(o=>{
+        const ferias=(o.e._fonte!=='historico'&&feriasAtivas(o.e,hoje))?' <span class="badge y">férias</span>':'';
+        const funcao=o.e.funcaoCargo&&FUNCAO_CARGO_LABEL[o.e.funcaoCargo]?'<div class="mini">'+escapeHtml(FUNCAO_CARGO_LABEL[o.e.funcaoCargo])+'</div>':'';
+        return '<div class="orgBox'+(o.rank<=2?' lead':'')+'"><b>'+escapeHtml(o.e.nome||'—')+'</b>'+ferias+funcao+'</div>';
+      }).join('');
+      return '<div class="orgTier"><div class="orgTierT">'+n.t+' • '+pessoas.length+'</div><div class="orgRow">'+caixas+'</div></div>';
+    }).join('');
+    return '<div class="orgCol"><div class="orgHead">'+COLAB_SETOR_LABEL[s]+' <span class="mini">• '+lista.length+'</span></div>'+tiers+'</div>';
+  }).join('');
+  el.innerHTML='<div class="orgTop"><b>Renato • Sócio administrador</b></div><div class="orgGrid">'+cols+'</div>';
+}
 function renderEmployeesTable(){
+  try{renderOrganograma()}catch(err){console.warn('organograma',err)}
   const body=$('employeesBody');if(!body)return;
   if(!employees.length){body.innerHTML='<tr><td colspan="7" class="mini">Nenhum colaborador cadastrado ainda.</td></tr>';return}
   // 19/10, pedido do Renato: filtro de status — inativo só aparece no filtro "Inativos" (padrão: ativos, férias incluídas)
