@@ -591,6 +591,16 @@ tbody tr:hover{background:#ffffff08}
 </div>
 </details>
 
+<details class="full cardCollapse hidden" id="parametrosDetails" data-card-id="adm-parametros"><summary class="cardCollapseHead"><span class="chev">▸</span> Parâmetros desta empresa<span class="chHint">clique para abrir</span></summary>
+<div class="card full">
+<div class="note">Os valores iniciais são os do <b>Seu Justino</b>. Quando você salva aqui, esta empresa passa a ter os <b>seus</b> parâmetros (guardados na planilha dela) e não muda mais quando outra empresa muda. Eles alimentam as metas, os alertas e a margem do BI. <span id="parametrosOrigem" class="badge b">padrão do Seu Justino</span></div>
+<div class="sectionTitle">Base de custos (valores mensais em R$, percentuais em %)</div>
+<div id="parametrosBase" class="grid"></div>
+<div class="sectionTitle" style="margin-top:12px">Metas saudáveis (percentuais do faturamento, em %)</div>
+<div id="parametrosHealthy" class="grid"></div>
+<div class="toolbar"><button class="btn" type="button" data-busy="Salvando…" onclick="parametrosSalvar()">Salvar parâmetros desta empresa</button><button class="btn" type="button" onclick="parametrosRestaurar()">Restaurar padrão do Seu Justino</button><span class="mini" id="parametrosStatus"></span></div>
+</div></details>
+
 <details class="full cardCollapse hidden" id="empresasAdminDetails" data-card-id="adm-empresas"><summary class="cardCollapseHead"><span class="chev">▸</span> Empresas do Grupo • BIs<span class="chHint">clique para abrir</span></summary>
 <div class="card full">
 <div class="note">Cada empresa tem o <b>seu</b> BI, com a sua planilha e o seu Apps Script (o mesmo <b>Code.gs</b>, colado em cada um). Quem pode abrir cada BI é definido na lista de <b>Acessos</b> daquele BI: e-mail que não está lá não entra. Para cada empresa nova: (1) crie a planilha e cole o Code.gs no Apps Script dela; (2) coloque <b>ZIG_TOKEN</b> e <b>ZIG_LOJA</b> nas Propriedades do script; (3) implante como app da web; (4) cadastre aqui com a URL que termina em <b>/exec</b>; (5) crie os acessos dentro desse BI.</div>
@@ -2228,7 +2238,7 @@ tbody tr:hover{background:#ffffff08}
 // e-mail que não está na planilha da empresa não entra. Empresa sem "url" ainda não foi implantada (entrada bloqueada).
 const EMPRESAS_PADRAO=[
   {slug:'seu-justino',nome:'Seu Justino Vila Madalena',url:'https://script.google.com/macros/s/AKfycbzsXAoBmnHvfocbC3JWiVtiHaSwkzrCX3hKdtRsz_YRoatP3qrksSOj3J8776S3bJXVuA/exec'},
-  {slug:'adm-grupo-ideia',nome:'Escritório Administrativo • Grupo Ideia',url:'',adm:true},
+  {slug:'adm-grupo-ideia',nome:'Escritório Administrativo • Grupo Ideia',url:'',adm:true,semZig:true},
   {slug:'high-line-bar',nome:'High Line Bar',url:''},
   {slug:'paloma',nome:'Paloma',url:''},
   {slug:'loulou',nome:'LouLou',url:''},
@@ -2246,7 +2256,7 @@ const EMPRESA_REAL_LS=(function(){try{return window.localStorage}catch(e){return
 const PRINCIPAL_URL=EMPRESAS_PADRAO[0].url;
 function empresasMontar(lista){
   const out=[EMPRESAS_PADRAO[0]];
-  (lista||[]).forEach(e=>{if(e&&e.slug&&e.nome&&e.slug!==EMPRESAS_PADRAO[0].slug)out.push({slug:String(e.slug),nome:String(e.nome),url:String(e.url||''),adm:!!e.adm})});
+  (lista||[]).forEach(e=>{if(e&&e.slug&&e.nome&&e.slug!==EMPRESAS_PADRAO[0].slug)out.push({slug:String(e.slug),nome:String(e.nome),url:String(e.url||''),adm:!!e.adm,semZig:!!e.adm})});
   return out;
 }
 let EMPRESAS=(function(){
@@ -3126,7 +3136,7 @@ function swrTry(action,payload){
 // ---- Cache de borda (Cloudflare Worker "bi-edge"): retrato das leituras da abertura em centenas de ms (só Diretoria/dono) ----
 // Passe assinado pelo Apps Script (getEdgePass, 1 chamada, guardado 7 dias). Tudo é opcional: qualquer falha cai no caminho de sempre.
 const EDGE_URL='https://bi-edge.grupoideiaum1.workers.dev';
-let edgeOff=false,swrEdgeBusy=false;
+let edgeOff=(EMPRESA.slug!==EMPRESAS[0].slug),swrEdgeBusy=false; // o retrato de borda é do Seu Justino: outras empresas não usam
 function edgePassLer(){try{const p=JSON.parse(localStorage.getItem('sjBIedge:'+userEmail)||'null');if(p&&p.pass&&p.exp>Date.now()+3600000)return p}catch(e){}return null}
 async function edgeWarm(){
   if(!EDGE_URL||edgeOff||!sessionToken||!(isAdmin||hasAreaAccessClient('master')))return false;
@@ -3213,6 +3223,8 @@ function swrRerun(){
   try{reloadAllQuiet()}catch(e){console.warn('swrRerun',e)}
 }
 async function apiPost(action,payload={},priority,forceOverlay,timeoutMs){
+  // Escritório administrativo (Ideia) não tem vínculo com a ZigPay: nenhuma chamada de faturamento/ZigPay sai daqui.
+  if(EMPRESA.semZig&&/zig|RevenueOverview|FaturamentoSemanas|DreFaturamentoHistorico|CmvTeorico/i.test(action))return {ok:false,code:'sem_zig',error:'Esta empresa não tem vínculo com a ZigPay.'};
   const hit=forceOverlay?null:swrTry(action,payload);
   if(hit)return JSON.parse(JSON.stringify(hit)); // cópia: quem chamou pode alterar o objeto à vontade
   const j=await apiPostNet(action,payload,priority,forceOverlay,timeoutMs);
@@ -5119,6 +5131,12 @@ function applyAreaVisibility(){
     const podeVer=tab==='auditoriaop'?(hasAreaAccessClient('operacao')||hasAreaAccessClient('auditoriaop')):hasAreaAccessClient(tab);
     b.classList.toggle('hidden',!podeVer);
   });
+  // Abas que não fazem sentido para esta empresa: sem ZigPay (escritório adm) some Operação/CMV/Reservas; o Manual
+  // Operacional é do Seu Justino, então só ele o mostra (as outras empresas ganham o seu quando tiverem).
+  const ocultasEmp=[];
+  if(EMPRESA.semZig)ocultasEmp.push('operacao','cmv','reservas');
+  if(EMPRESA.slug!==EMPRESAS[0].slug)ocultasEmp.push('manual');
+  ocultasEmp.forEach(t=>{const bt=document.querySelector('#nav button[data-tab="'+t+'"]');if(bt)bt.classList.add('hidden')});
   // 05/10: grupo da sidebar some junto se TODAS as abas dele ficarem escondidas (sem
   // isso, sobrava um cabeçalho de grupo clicável sem nada visível dentro).
   document.querySelectorAll('.navGroup').forEach(g=>{
@@ -5162,6 +5180,7 @@ function setConnState(ok){
 function toggleAdminUI(){
   $('ownerCard').classList.toggle('hidden',!isAdmin);
   if($('usersListDetails'))$('usersListDetails').classList.toggle('hidden',!isAdmin);
+  if($('parametrosDetails')){$('parametrosDetails').classList.toggle('hidden',!isAdmin);if(isAdmin)renderParametrosAdmin()}
   if($('empresasAdminDetails')){const podeEmp=isAdmin&&EMPRESA.slug===EMPRESAS[0].slug;$('empresasAdminDetails').classList.toggle('hidden',!podeEmp);if(podeEmp)renderEmpresasAdmin()}
   // 03/10: "Histórico de exclusões" só carrega dado pra admin (loadDeletionsLog já
   // retornava cedo sem isAdmin) — mas o card ficava visível vazio, preso em
@@ -5172,6 +5191,49 @@ function toggleAdminUI(){
 }
 
 // ---- tela de entrada (login) ----
+// ---- Parâmetros por empresa (22/11) ----
+// BASE e HEALTHY partem do Seu Justino (valores acima). O que a empresa salvar fica na planilha dela e vale só pra ela.
+const PARAM_BASE_PADRAO=Object.assign({},BASE),PARAM_HEALTHY_PADRAO=Object.assign({},HEALTHY);
+const PARAM_BASE_ROTULO={revenue:['Faturamento de referência','R$'],cmvPct:['CMV','%'],tax:['Impostos sobre faturamento','%'],card:['Taxas de cartões','%'],fee:['Administração/Gestão','%'],incomeTax:['IRPJ+CSLL','%'],traffic:['Tráfego pago','R$'],marketingOther:['Marketing • outros','R$'],attractions:['Atrações','R$'],security:['Segurança','R$'],extras:['RH • extras','R$'],rent:['Aluguel + IPTU','R$'],disposable:['Descartáveis','R$'],coreHr:['RH • equipe base','R$'],adminFixed:['Despesas administrativas','R$'],financeOther:['Financeiro • outros','R$'],otherOps:['Outras operações','R$']};
+const PARAM_HEALTHY_ROTULO={trafficRate:['Tráfego pago','% fat.',100],marketingOther:['Marketing • outros','R$',1],attractionRate:['Atrações','% fat.',100],securityRate:['Segurança','% fat.',100],extrasRate:['RH • extras','% fat.',100],coreHrRate:['RH • equipe base','% fat.',100],adminFixed:['Despesas administrativas','R$',1],financeOther:['Financeiro • outros','R$',1],card:['Taxas de cartões','%',1],lossRate:['Perdas','% fat.',100],disposableRate:['Descartáveis','% fat.',100],cmvPct:['CMV','%',1]};
+let parametrosSalvos=false;
+async function loadParametros(){
+  try{
+    const r=await apiAuth('getParametros',{});
+    if(r&&r.ok){
+      parametrosSalvos=!!r.salvo;
+      if(r.salvo){Object.assign(BASE,r.base||{});Object.assign(HEALTHY,r.healthy||{})}
+      renderParametrosAdmin();
+      try{calcAllDrafts()}catch(e){}
+    }
+  }catch(e){}
+}
+function paramNum(v){const n=Number(String(v).replace(',','.'));return isFinite(n)?n:0}
+function paramCampo(id,rotulo,unid,valor){
+  return '<div class="field"><div><b>'+escapeHtml(rotulo)+'</b> <span class="mini">('+unid+')</span></div><input type="text" inputmode="decimal" id="'+id+'" value="'+String(Math.round(valor*1e6)/1e6).replace('.',',')+'"></div>';
+}
+function renderParametrosAdmin(){
+  const b=$('parametrosBase'),hh=$('parametrosHealthy');if(!b||!hh)return;
+  b.innerHTML=Object.keys(PARAM_BASE_ROTULO).map(k=>paramCampo('pb_'+k,PARAM_BASE_ROTULO[k][0],PARAM_BASE_ROTULO[k][1],BASE[k]!=null?BASE[k]:0)).join('');
+  hh.innerHTML=Object.keys(PARAM_HEALTHY_ROTULO).map(k=>{const m=PARAM_HEALTHY_ROTULO[k];return paramCampo('ph_'+k,m[0],m[1],(HEALTHY[k]!=null?HEALTHY[k]:0)*m[2])}).join('');
+  const o=$('parametrosOrigem');if(o){o.textContent=parametrosSalvos?'parâmetros próprios desta empresa':'padrão do Seu Justino';o.className='badge '+(parametrosSalvos?'g':'b')}
+}
+async function parametrosSalvar(){
+  const st=$('parametrosStatus');
+  const base={},healthy={};
+  Object.keys(PARAM_BASE_ROTULO).forEach(k=>{base[k]=paramNum($('pb_'+k).value)});
+  Object.keys(PARAM_HEALTHY_ROTULO).forEach(k=>{healthy[k]=paramNum($('ph_'+k).value)/PARAM_HEALTHY_ROTULO[k][2]});
+  st.textContent='Salvando…';
+  const r=await apiAuth('saveParametros',{base,healthy});
+  if(r&&r.ok){Object.assign(BASE,r.base||{});Object.assign(HEALTHY,r.healthy||{});parametrosSalvos=true;renderParametrosAdmin();try{calcAllDrafts()}catch(e){}st.textContent='';showToast('Parâmetros desta empresa salvos.')}
+  else st.textContent=(r&&r.error)||'Não consegui salvar.';
+}
+async function parametrosRestaurar(){
+  if(!confirm('Voltar aos parâmetros padrão do Seu Justino? Os valores desta empresa serão descartados.'))return;
+  const r=await apiAuth('saveParametros',{reset:true});
+  if(r&&r.ok){Object.assign(BASE,PARAM_BASE_PADRAO);Object.assign(HEALTHY,PARAM_HEALTHY_PADRAO);parametrosSalvos=false;renderParametrosAdmin();try{calcAllDrafts()}catch(e){}showToast('Parâmetros restaurados ao padrão.')}
+  else showToast((r&&r.error)||'Não consegui restaurar.');
+}
 // ---- Admin: empresas do Grupo (22/11) ----
 function empSlugify(t){return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)}
 function empNomeAuto(){const s=$('empSlug');if(s&&!s.readOnly)s.value=empSlugify($('empNome').value)}
@@ -5525,6 +5587,7 @@ function startApp(session){
   toggleAdminUI();
   applyAreaVisibility();
   applyAllCardOrders(session.layouts||{});
+  loadParametros();
   buildFreelancerSectorSelect();
   buildEventoFollowupFields();
   buildCotacaoFields();

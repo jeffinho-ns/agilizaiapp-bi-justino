@@ -669,6 +669,13 @@ function doPost(e) {
       if (body.area && !hasAreaAccess_(auth, body.area)) return jsonOut_({ ok: false, code: 'forbidden' });
       return jsonOut_(getMonthClosures_(body.area));
     }
+    if (action === 'getParametros') return jsonOut_(getParametros_());
+    if (action === 'saveParametros') {
+      if (auth.role !== 'owner') return jsonOut_({ ok: false, code: 'forbidden' });
+      const rp = saveParametros_(body);
+      if (rp.ok) logAudit_(auth, body.reset ? 'delete' : 'save', 'admin', 'parametros', '', body.reset ? 'Parâmetros restaurados ao padrão do Seu Justino' : 'Parâmetros da empresa salvos', null, body.reset ? null : { base: body.base, healthy: body.healthy });
+      return jsonOut_(rp);
+    }
     if (action === 'saveEmpresa' || action === 'deleteEmpresa') {
       if (auth.role !== 'owner') return jsonOut_({ ok: false, code: 'forbidden' });
       const r = action === 'saveEmpresa' ? saveEmpresa_(body) : deleteEmpresa_(body.slug);
@@ -6229,4 +6236,41 @@ function deleteEmpresa_(slugIn) {
     PropertiesService.getScriptProperties().setProperty('EMPRESAS_JSON', JSON.stringify(resto));
     return { ok: true, items: getEmpresas_().items };
   } finally { lock.releaseLock(); }
+}
+
+// ---------- Parâmetros da empresa (multiempresa, 22/11) ----------
+// Os valores iniciais (BASE e HEALTHY) estão no HTML e partem do Seu Justino. Quando o dono de uma empresa salva os seus
+// aqui, eles ficam na planilha/script DELA (propriedade PARAMETROS_JSON) e passam a valer só pra ela. Sem nada salvo = padrão.
+const PARAM_BASE_CHAVES = ['revenue', 'cmvPct', 'tax', 'card', 'fee', 'incomeTax', 'traffic', 'marketingOther', 'attractions', 'security', 'extras', 'rent', 'disposable', 'coreHr', 'adminFixed', 'financeOther', 'otherOps'];
+const PARAM_HEALTHY_CHAVES = ['trafficRate', 'marketingOther', 'attractionRate', 'securityRate', 'extrasRate', 'coreHrRate', 'adminFixed', 'financeOther', 'card', 'lossRate', 'disposableRate', 'cmvPct'];
+
+function lerParametros_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('PARAMETROS_JSON');
+  if (!raw) return null;
+  try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch (e) { return null; }
+}
+
+function getParametros_() {
+  const p = lerParametros_();
+  if (!p) return { ok: true, salvo: false, base: {}, healthy: {} };
+  return { ok: true, salvo: true, base: p.base || {}, healthy: p.healthy || {}, em: p.em || '' };
+}
+
+function limparParametros_(src, chaves) {
+  const out = {};
+  chaves.forEach(function (k) {
+    if (src && src[k] != null && src[k] !== '') {
+      const n = Number(src[k]);
+      if (isFinite(n) && n >= 0 && n <= 1e9) out[k] = n;
+    }
+  });
+  return out;
+}
+
+function saveParametros_(body) {
+  const props = PropertiesService.getScriptProperties();
+  if (body.reset) { props.deleteProperty('PARAMETROS_JSON'); return { ok: true, salvo: false, base: {}, healthy: {} }; }
+  const p = { base: limparParametros_(body.base, PARAM_BASE_CHAVES), healthy: limparParametros_(body.healthy, PARAM_HEALTHY_CHAVES), em: new Date().toISOString() };
+  props.setProperty('PARAMETROS_JSON', JSON.stringify(p));
+  return { ok: true, salvo: true, base: p.base, healthy: p.healthy, em: p.em };
 }
