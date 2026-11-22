@@ -344,6 +344,8 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     const action = body.action;
     if (action === 'login') return jsonOut_(login_(body.email, body.password));
+    // Lista de empresas do Grupo (só nome e endereço do BI, sem dado nenhum). Pública pra montar a tela de entrada.
+    if (action === 'getEmpresas') return jsonOut_(getEmpresas_());
     if (action === 'requestPasswordReset') return jsonOut_(requestPasswordReset_(body.email));
     if (action === 'confirmPasswordReset') return jsonOut_(confirmPasswordReset_(body.email, body.code, body.newPassword));
 
@@ -666,6 +668,12 @@ function doPost(e) {
       // sensível, então não precisa checar acesso de área nenhuma pra essa forma.
       if (body.area && !hasAreaAccess_(auth, body.area)) return jsonOut_({ ok: false, code: 'forbidden' });
       return jsonOut_(getMonthClosures_(body.area));
+    }
+    if (action === 'saveEmpresa' || action === 'deleteEmpresa') {
+      if (auth.role !== 'owner') return jsonOut_({ ok: false, code: 'forbidden' });
+      const r = action === 'saveEmpresa' ? saveEmpresa_(body) : deleteEmpresa_(body.slug);
+      if (r.ok) logAudit_(auth, action === 'saveEmpresa' ? 'save' : 'delete', 'admin', 'empresa', body.slug, (action === 'saveEmpresa' ? 'Empresa salva — ' : 'Empresa removida — ') + body.slug, null, action === 'saveEmpresa' ? { slug: body.slug, nome: body.nome, adm: !!body.adm, url: body.url } : null);
+      return jsonOut_(r);
     }
     if (action === 'reopenMonth') {
       if (auth.role !== 'owner') return jsonOut_({ ok: false, code: 'forbidden' });
@@ -6168,4 +6176,57 @@ function zigLimparFaturamentoCorrompido() {
     else { sh.getRange(r.__row, 1, 1, ZIGREVENUE_HEADERS.length).setValues([[r.date, r.revenue, r.publico, 'legado-reparado', String(r.source), r.servico]]); boas[d] = true; reparadas++; }
   });
   Logger.log('Faturamento: ' + apagadas + ' linha(s) corrompida(s) apagada(s) e ' + reparadas + ' reparada(s).');
+}
+
+// ---------- Empresas do Grupo (multiempresa, 22/11) ----------
+// Cada empresa tem a PRÓPRIA planilha e o PRÓPRIO Apps Script (este mesmo Code.gs colado nele). Esta lista (nome + endereço
+// do BI de cada empresa) fica só no script PRINCIPAL (Seu Justino), na propriedade EMPRESAS_JSON, e alimenta a tela de entrada.
+// O Seu Justino não entra na lista: o cliente sempre o põe em primeiro, e ele não pode ser alterado nem removido por aqui.
+// Quem pode abrir cada BI é decidido na lista de Acessos de cada um (e-mail fora da planilha da empresa não entra).
+const EMPRESA_PRINCIPAL_SLUG = 'seu-justino';
+
+function lerEmpresas_() {
+  const raw = PropertiesService.getScriptProperties().getProperty('EMPRESAS_JSON');
+  if (!raw) return [];
+  try { const l = JSON.parse(raw); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+}
+
+function getEmpresas_() {
+  const configurado = !!PropertiesService.getScriptProperties().getProperty('EMPRESAS_JSON');
+  return { ok: true, configurado: configurado, items: lerEmpresas_().map(function (e) { return { slug: e.slug, nome: e.nome, url: e.url || '', adm: !!e.adm }; }) };
+}
+
+function saveEmpresa_(body) {
+  const slug = String(body.slug || '').trim().toLowerCase();
+  const nome = String(body.nome || '').trim();
+  const url = String(body.url || '').trim();
+  if (slug === EMPRESA_PRINCIPAL_SLUG) return { ok: false, error: 'O BI principal (Seu Justino) não pode ser alterado aqui.' };
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug.length > 40) return { ok: false, error: 'Identificador inválido: use letras minúsculas, números e hífen (até 40).' };
+  if (!nome || nome.length > 80) return { ok: false, error: 'Informe o nome da empresa (até 80 letras).' };
+  if (url && !(url.indexOf('https://script.google.com/macros/s/') === 0 && url.slice(-5) === '/exec' && /^[A-Za-z0-9_:./-]+$/.test(url))) return { ok: false, error: 'O endereço precisa ser a URL de implantação do Apps Script (termina em /exec).' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const lista = lerEmpresas_();
+    if (url && lista.some(function (e) { return e.url === url && e.slug !== slug; })) return { ok: false, error: 'Essa URL já está em outra empresa.' };
+    const novo = { slug: slug, nome: nome, url: url, adm: !!body.adm };
+    const i = lista.findIndex(function (e) { return e.slug === slug; });
+    if (i >= 0) lista[i] = novo; else lista.push(novo);
+    PropertiesService.getScriptProperties().setProperty('EMPRESAS_JSON', JSON.stringify(lista));
+    return { ok: true, configurado: true, items: getEmpresas_().items };
+  } finally { lock.releaseLock(); }
+}
+
+function deleteEmpresa_(slugIn) {
+  const slug = String(slugIn || '').trim().toLowerCase();
+  if (slug === EMPRESA_PRINCIPAL_SLUG) return { ok: false, error: 'O BI principal (Seu Justino) não pode ser removido.' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const lista = lerEmpresas_();
+    const resto = lista.filter(function (e) { return e.slug !== slug; });
+    if (resto.length === lista.length) return { ok: false, error: 'Empresa não encontrada.' };
+    PropertiesService.getScriptProperties().setProperty('EMPRESAS_JSON', JSON.stringify(resto));
+    return { ok: true, items: getEmpresas_().items };
+  } finally { lock.releaseLock(); }
 }
