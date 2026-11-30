@@ -470,6 +470,14 @@ function doPost(e) {
       if (!(hasAreaAccess_(auth, 'marketing') || hasAreaAccess_(auth, 'financeiro') || hasAreaAccess_(auth, 'operacao'))) return jsonOut_({ ok: false, code: 'forbidden' });
       return jsonOut_(getZigDelivery_(Math.min(Number(body.days) || 150, 400)));
     }
+    // Clientes Zig (aniversário) — aba ZigClientes (ver ZigClientes.gs).
+    if (action === 'getZigClientes' || action === 'submitZigClientes') {
+      if (!hasAreaAccess_(auth, 'marketing') && !hasAreaAccess_(auth, 'financeiro')) return jsonOut_({ ok: false, code: 'forbidden' });
+      if (action === 'getZigClientes') return jsonOut_(getZigClientes_());
+      const r = submitZigClientes_(body);
+      if (r.ok) logAudit_(auth, 'save', 'marketing', 'zigClientes', null, 'Clientes Zig — ' + (r.upserted || 0), null, { count: r.upserted || 0 });
+      return jsonOut_(r);
+    }
     if (action === 'getCrmReservas' || action === 'getCrmFunil' || action === 'getCrmConfig') {
       if (!(hasAreaAccess_(auth, 'reservas') || hasAreaAccess_(auth, 'marketing') || hasAreaAccess_(auth, 'operacao') || hasAreaAccess_(auth, 'financeiro'))) return jsonOut_({ ok: false, code: 'forbidden' });
       return jsonOut_(action === 'getCrmReservas' ? getCrmReservas_() : (action === 'getCrmFunil' ? getCrmFunil_() : getCrmConfig_()));
